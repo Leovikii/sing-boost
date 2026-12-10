@@ -1,0 +1,58 @@
+name: Build
+
+on:
+  push:
+    branches: ["**"]
+    tags: ["v*"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: go test -race ./...
+      - run: bash tests/release.sh
+      - name: Build linux/amd64
+        env:
+          CGO_ENABLED: "0"
+          GOOS: linux
+          GOARCH: amd64
+          BUILD_VERSION: ${{ github.ref_name }}
+        run: |
+          go build -trimpath -ldflags="-s -w -X main.version=$BUILD_VERSION" -o tcp-boost-linux-amd64 .
+          test "$(./tcp-boost-linux-amd64 --version)" = "tcp-boost $BUILD_VERSION"
+          go version -m tcp-boost-linux-amd64 > "$RUNNER_TEMP/build-info"
+          grep -F 'GOOS=linux' "$RUNNER_TEMP/build-info"
+          grep -F 'GOARCH=amd64' "$RUNNER_TEMP/build-info"
+          grep -F 'CGO_ENABLED=0' "$RUNNER_TEMP/build-info"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-amd64
+          path: tcp-boost-linux-amd64
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-amd64
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: bash .github/release.sh "$RELEASE_TAG"
